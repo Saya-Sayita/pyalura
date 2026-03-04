@@ -1,0 +1,170 @@
+import enum
+import logging
+import platform
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urljoin, urlparse
+
+import unidecode
+
+if TYPE_CHECKING:
+    from pyalura.item import Item
+
+import re
+
+
+caracteres_invalidos = re.compile('[<>:"/\\|?*\x00-\x1f]')
+TRACK_DOWNLOADS_PATH = Path("track_downloads.json")
+
+
+def get_downloads_folder() -> Path:
+    system = platform.system()
+    if system == "Windows":
+        return Path.home() / "Downloads"
+    elif system in ["Linux", "Darwin"]:
+        return Path.home() / "Downloads"
+    else:
+        raise OSError("Sistema operativo no soportado")
+
+
+def string_to_slug(string):
+    slug = unidecode.unidecode(string.strip())
+    slug_lower = slug.lower().replace(" ", "-")
+    slut_lower_sin_caracteres_invalidos = caracteres_invalidos.sub("_", slug_lower)
+    return slut_lower_sin_caracteres_invalidos.rstrip(" .")
+
+
+def sleep_progress(seconds: float):
+    total = int(seconds)
+    if total <= 0:
+        return
+
+    logger.info(
+        f"Esperando {total // 60} minutos y {total % 60} segundos antes de continuar..."
+    )
+
+    for i in range(total, 0, -1):
+        time.sleep(1)
+        if i % 60 == 0:
+            mins_left = i // 60
+            logger.info(f"Faltan {mins_left} minutos...")
+        elif i <= 10:  # Mostrar segundos finales
+            logger.info(f"{i} segundos restantes...")
+
+
+logging.basicConfig(
+    format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
+    datefmt="%d-%m-%Y %I:%M:%S %p",
+    level=logging.INFO,
+    encoding="utf-8",
+    handlers=[
+        logging.FileHandler("alura.log"),  # Log a archivo
+        logging.StreamHandler(),  # Log a consola
+    ],
+)
+
+
+logger = logging.getLogger(__name__)
+logger.info(
+    """
+    =====================
+     Incio del programa
+    ====================="""
+)
+
+HOST = "https://app.aluracursos.com"
+
+
+def is_url_curse(url):
+    # determina si la URL es la URL del curso.
+    if len(Path(urlparse(url).path).parts) <= 3:
+        return True
+    return False
+
+
+def add_slash(url):
+    """
+    Agrega un slash al final de la URL si no lo tiene."""
+    if url[-1] != "/":
+        return url + "/"
+    return url
+
+
+def extract_base_url(url):
+    """
+
+    Obtiene la 'URL base del curso' de una url quitando todas las subrutas de la url.
+
+    Ejemplo:
+    https://app.aluracursos.com/course/...est-java/task/83409 -> https://app.aluracursos.com/course/spring-boot-3-desarrollar-api-rest-java
+    """
+    logger.debug(f"Extrayendo URL base de: {url}")
+
+    if type(url) != str:
+        raise TypeError("Se esperaba como url string")
+
+    urlparsed = urlparse(url)
+    url_parts = Path(urlparsed.path).parts
+
+    if len(url_parts) > 3:
+        url_join = "/".join(url_parts[1:3])
+        return urljoin(HOST, url_join)
+    return url
+
+
+def extract_name_url(url):
+    base_url = extract_base_url(url)
+    return Path(urlparse(base_url).path).name
+
+
+class ArticleType(enum.Enum):
+    """
+    Enumeración de los tipos de artículos de la plataforma Alura.
+
+    - VIDEO: El artículo es un video.
+    - COMPLEMENTARY_INFORMATION: (documento de texto) El articulo es una informacion complementaria.
+    - SETUP_EXPLANATION: (documento de texto) El articulo es una explicacion de configuracion.
+    - SINGLE_CHOICE: (Texto con un Question) El articulo es una pregunta de respuesta unica.
+    - DO_AFTER_ME
+    - WHAT_WE_LEARNED:
+    - MULTIPLE_CHOICE: (Texto con un Question) El articulo es una pregunta de respuesta multiple.
+    - HQ_EXPLANATION: (documento de texto) El articulo es una explicacion de la pregunta.
+    - CHALLENGE
+    - LINK_SUBMIT: (Texto con un form para enviar un link) El articulo es un envio de link.
+    """
+
+    VIDEO = 1
+    COMPLEMENTARY_INFORMATION = 2
+    SETUP_EXPLANATION = 3
+    SINGLE_CHOICE = 4
+    DO_AFTER_ME = 5
+    WHAT_WE_LEARNED = 6
+    MULTIPLE_CHOICE = 7
+    HQ_EXPLANATION = 8
+    CHALLENGE = 9
+    LINK_SUBMIT = 10
+    PRACTICE_CLASS_CONTENT = 11
+    TEXT_CONTENT = 12
+
+    @property
+    def is_question(self):
+        return self in [
+            ArticleType.SINGLE_CHOICE,
+            ArticleType.MULTIPLE_CHOICE,
+            ArticleType.PRACTICE_CLASS_CONTENT,
+        ]
+
+    @property
+    def is_document(self):
+        return self in [
+            ArticleType.COMPLEMENTARY_INFORMATION,
+            ArticleType.SETUP_EXPLANATION,
+            ArticleType.HQ_EXPLANATION,
+            ArticleType.SETUP_EXPLANATION,
+            ArticleType.HQ_EXPLANATION,
+            ArticleType.WHAT_WE_LEARNED,
+            ArticleType.COMPLEMENTARY_INFORMATION,
+            ArticleType.DO_AFTER_ME,
+            ArticleType.TEXT_CONTENT,
+        ]
